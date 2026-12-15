@@ -46,7 +46,9 @@ flowchart LR
 
 | Agent | Location | Responsibility |
 | :--- | :--- | :--- |
-| **Conversational Assistant Agent** | `apps/utils/assistant_chat.py` | Interprets natural-language chat queries via Gemini tool calling, runs Safe Read/Prepare tools, applies salutation/signature templates, and formats responses. |
+| **Conversational Assistant Agent** | `apps/utils/assistant_chat.py` | Interprets natural-language chat queries via Gemini tool calling, routes to specialized sub-agents, runs Safe Read/Prepare tools, and formats responses. |
+| **Calendar Clarification Agent** | `apps/utils/agents/calendar_clarifier.py` | Intercepts underspecified scheduling requests (missing title, duration, or optional purpose), asks clarifying questions before staging, and honors `"skip"` / `"leave it"` defaults. |
+| **Email Drafting & Editorial Agent** | `apps/utils/agents/email_drafter.py` | Polishes and formats email drafts using predefined templates (`meeting_confirmation`, `follow_up`, `schedule_reply`, `general`) with principal salutation and signature. |
 | **Email Triage Agent** | `apps/utils/triage.py` | Classifies synced Primary inbox emails as `ROUTINE` or `SENSITIVE` (with deterministic guardrail pre-checks) during manual sync or the 30s `GmailSyncPoller`. |
 
 ---
@@ -91,7 +93,7 @@ flowchart LR
 
 ## Test Cases Used
 
-All `51` tests run isolated with mocked Gmail, mocked Calendar, mocked Gemini, and `InMemoryStore` (`.venv/bin/python -m pytest -q`):
+All `56` tests run isolated with mocked Gmail, mocked Calendar, mocked Gemini, and `InMemoryStore` (`.venv/bin/python -m pytest -q`):
 
 - **`tests/unit/test_guardrails.py`:** Deterministic `SENSITIVE` triggers (payment/invoice/wire, travel/flight/hotel, legal/NDA/HR, credentials/OTP, custom keywords), auto-draft blocking, log/text redaction, and `assert_approval_gate` `403`/`404` enforcement.
 - **`tests/unit/test_crypto_auth_poller.py`:** Fernet encryption roundtrip, HMAC session/OAuth state signing & expiry, incremental `history.list` sync + 404 expired-cursor fallback, 404 deleted-draft skip, and single-flight per-principal locking.
@@ -99,4 +101,5 @@ All `51` tests run isolated with mocked Gmail, mocked Calendar, mocked Gemini, a
 - **`tests/integration/test_approval_gate.py`:** Default no-auto-draft sync, opt-in draft staging without sending, `SENSITIVE` escalation blocking `create_draft`, `403` pre-approval execute block, `approve` → `execute` happy path, and cross-tenant isolation.
 - **`tests/integration/test_chat_assistant.py`:** `"list top 5 todays email"` subject listing, templated `salutation` + `signature` draft staging, `SENSITIVE` escalation in chat, new email composition (`stage_new_email_draft`) without hijacking unrelated threads, and `/api/v1/chat/stream` SSE step events.
 - **`tests/integration/test_calendar_integration.py`:** `/api/v1/calendar/*` endpoints (`403` missing scopes, `409` clash + free slots, `403` unapproved execute → `approve` → `execute` with Google Meet + `sendUpdates="all"`), prep notes CRUD/404, chat Calendar tools, and Daily Brief `todays_events`.
+- **`tests/unit/test_specialized_agents.py`:** `CalendarClarifierAgent` missing-field elicitation, `"skip"` / `"leave it"` default handling, natural-language durations (`"an hour"`), and `EmailDraftingAgent` `meeting_confirmation` template formatting.
 - **`tests/contract/test_api_contracts.py`:** OpenAPI Phase 1 + Phase 2 endpoint coverage, `401` unauthenticated protection, and zero OAuth token leakage across all API responses.
