@@ -588,6 +588,7 @@ class _ChatToolbox:
         self._on_event = on_event
         self.last_listed_refs: list[ChatEmailRef] = []
         self.staged_approval: ApprovalItem | None = None
+        self.last_clarification_question: str | None = None
         self.executed_tools: list[dict[str, Any]] = []
 
     @property
@@ -1209,6 +1210,7 @@ class _ChatToolbox:
                 description=description,
             )
             if clarification.needs_clarification:
+                self.last_clarification_question = clarification.clarification_question
                 return {
                     "status": "needs_clarification",
                     "missing_fields": clarification.missing_fields,
@@ -1583,6 +1585,8 @@ def handle_chat_turn(
                     f"{item.draft_body}\n\n"
                     f"Review and click **Approve & Send** below when ready."
                 )
+        elif toolbox.last_clarification_question:
+            reply_text = toolbox.last_clarification_question
         elif toolbox.last_listed_refs:
             lines = [f"{r.index}. {r.subject}" for r in toolbox.last_listed_refs]
             reply_text = "\n".join(lines)

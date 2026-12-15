@@ -28,7 +28,7 @@ _SKIP_PATTERNS = re.compile(
 )
 
 _DURATION_PATTERNS = re.compile(
-    r"\b(\d+\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours|h|m)\b|half an hour|quarter hour|(?:to|-|–)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b",
+    r"\b(?:(?:\d+|an?|one|two|three|four|five|six|half|quarter)\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours|h|m)\b|half\s+an?\s+hour|quarter\s+(?:of\s+an\s+)?hour|(?:to|-|–)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b",
     re.IGNORECASE,
 )
 

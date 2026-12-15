@@ -64,6 +64,24 @@ def test_calendar_clarifier_proceeds_with_explicit_title_and_duration() -> None:
     assert res.resolved_duration_minutes == 45
 
 
+def test_calendar_clarifier_handles_natural_language_an_hour() -> None:
+    start = datetime(2026, 12, 15, 10, 30, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=60)
+
+    res = evaluate_calendar_request(
+        user_message="I want to schedule it for an hour, and the title as Test schedule, Testing my desk side application via Chat",
+        recent_user_messages=["schedule an event for today at 4 pm"],
+        summary="Test schedule",
+        start_dt=start,
+        end_dt=end,
+        description="Testing my desk side application via Chat",
+    )
+
+    assert res.needs_clarification is False
+    assert res.resolved_summary == "Test schedule"
+    assert res.resolved_duration_minutes == 60
+
+
 def test_email_drafter_applies_meeting_confirmation_template() -> None:
     rules = AssistantRules(
         principal_id=uuid4(),
