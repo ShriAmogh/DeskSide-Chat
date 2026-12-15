@@ -27,6 +27,7 @@ from apps.utils.calendar_service import (
     list_upcoming_events,
     stage_calendar_event as service_stage_calendar_event,
 )
+from apps.utils.agents import draft_and_polish_email, evaluate_calendar_request
 from apps.utils.config import Settings, get_settings
 from apps.utils.db import DEFAULT_REPLY_TEMPLATES, EAStore
 from apps.utils.gmail_client import (
@@ -567,6 +568,10 @@ class _ChatToolbox:
         settings: Settings | None = None,
         recent_refs: list[ChatEmailRef],
         correlation_id: UUID,
+        user_message: str = "",
+        recent_user_messages: list[str] | None = None,
+        gemini_client: Any | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.store = store
         self.principal_id = principal_id
@@ -577,6 +582,10 @@ class _ChatToolbox:
         self._settings = settings or get_settings()
         self.recent_refs = list(recent_refs)
         self.correlation_id = correlation_id
+        self.user_message = user_message
+        self.recent_user_messages = list(recent_user_messages or [])
+        self._gemini_client = gemini_client
+        self._on_event = on_event
         self.last_listed_refs: list[ChatEmailRef] = []
         self.staged_approval: ApprovalItem | None = None
         self.executed_tools: list[dict[str, Any]] = []
@@ -828,13 +837,27 @@ class _ChatToolbox:
                 "message": "Guardrail triggered: sensitive/payment/travel/commitment content cannot be auto-drafted. Escalated to Human Checkpoint.",
             }
 
+        if self._on_event is not None:
+            try:
+                self._on_event({"type": "status", "step": "polishing_email", "label": "Drafting & polishing email with template..."})
+            except Exception:
+                pass
+        draft_agent_res = draft_and_polish_email(
+            raw_body=message_body,
+            subject=cleaned_subject,
+            recipient_email=cleaned_to,
+            rules=self.rules,
+            template_name=template_name,
+            gemini_client=self._gemini_client,
+            gemini_model=self._settings.gemini_model,
+        )
         rendered_body = render_templated_reply(
-            body_text=message_body,
+            body_text=draft_agent_res.polished_body,
             rules=self.rules,
             sender_name=recipient_name.strip() or None,
             sender_email=cleaned_to,
             principal=self.principal,
-            template_name=template_name,
+            template_name=draft_agent_res.template_key,
         )
 
         # Safe Prepare Tool ONLY: create_draft (NEVER send_draft autonomously)
@@ -1172,15 +1195,37 @@ class _ChatToolbox:
         try:
             utc_start = _parse_iso_dt(start_time, tz_name)
             utc_end = _parse_iso_dt(end_time, tz_name)
+            if self._on_event is not None:
+                try:
+                    self._on_event({"type": "status", "step": "clarifying_calendar", "label": "Checking event details (title, duration, purpose)..."})
+                except Exception:
+                    pass
+            clarification = evaluate_calendar_request(
+                user_message=self.user_message,
+                recent_user_messages=self.recent_user_messages,
+                summary=summary,
+                start_dt=utc_start,
+                end_dt=utc_end,
+                description=description,
+            )
+            if clarification.needs_clarification:
+                return {
+                    "status": "needs_clarification",
+                    "missing_fields": clarification.missing_fields,
+                    "question": clarification.clarification_question,
+                }
+            final_summary = clarification.resolved_summary
+            final_end = utc_start + timedelta(minutes=clarification.resolved_duration_minutes)
+            final_description = clarification.resolved_purpose
             outcome = service_stage_calendar_event(
                 self.store,
                 self.principal_id,
                 CalendarStageRequest(
-                    summary=summary,
+                    summary=final_summary,
                     start_time=utc_start,
-                    end_time=utc_end,
+                    end_time=final_end,
                     timezone=tz_name,
-                    description=description,
+                    description=final_description,
                     location=location,
                     attendees=attendees or [],
                     add_google_meet=add_google_meet,
@@ -1295,7 +1340,7 @@ def _build_system_instruction(rules: AssistantRules, principal: Principal | None
         "6. When the user asks to view their schedule or check availability, call `list_calendar_events` or `check_calendar_availability`.\n"
         "7. When booking/scheduling a meeting or calendar slot, ALWAYS first read the schedule / check availability "
         "(`list_calendar_events` and/or `check_calendar_availability`). Only if the slot is free, call `stage_calendar_event`.\n"
-        "8. If `stage_calendar_event` or `check_calendar_availability` reports a clash, explain the conflicting event(s) "
+        "8. If `stage_calendar_event` returns `needs_clarification`, ask the returned `question` clearly and wait for the user's answer (or skip/leave-it). If `stage_calendar_event` or `check_calendar_availability` reports a clash, explain the conflicting event(s) "
         "and offer the suggested alternative free slots.\n"
         "9. After `stage_calendar_event` succeeds with status `pending_approval`, display the full event details "
         "(Summary, Date/Time + Timezone, Attendees, Location, Google Meet toggle) and ask the user to click "
@@ -1438,6 +1483,13 @@ def handle_chat_turn(
                 )
                 return ChatTurnResponse(user_message=user_msg, assistant_message=assistant_msg)
 
+    ai_client = gemini_client
+    if ai_client is None:
+        if not cfg.gemini_key:
+            raise RuntimeError("GEMINI_KEY is not configured")
+        ai_client = genai.Client(api_key=cfg.gemini_key)
+
+    recent_user_msgs = [m.content for m in history[-6:] if m.role == "user"]
     toolbox = _ChatToolbox(
         store=store,
         principal_id=principal_id,
@@ -1448,13 +1500,11 @@ def handle_chat_turn(
         settings=cfg,
         recent_refs=recent_refs,
         correlation_id=cid,
+        user_message=cleaned_input,
+        recent_user_messages=recent_user_msgs,
+        gemini_client=ai_client,
+        on_event=_emit,
     )
-
-    ai_client = gemini_client
-    if ai_client is None:
-        if not cfg.gemini_key:
-            raise RuntimeError("GEMINI_KEY is not configured")
-        ai_client = genai.Client(api_key=cfg.gemini_key)
 
     config = types.GenerateContentConfig(
         system_instruction=_build_system_instruction(rules, principal),

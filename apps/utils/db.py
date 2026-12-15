@@ -41,6 +41,9 @@ DEFAULT_REPLY_TEMPLATES: dict[str, str] = {
     "salutation": "Hi {recipient_name},",
     "signature": "Best regards,\n{principal_name}",
     "schedule_reply": "Thank you for your email. This is scheduled for tomorrow. Please let me know if you need any adjustments.",
+    "meeting_confirmation": "I am writing to confirm our meeting scheduled for {meeting_time}.\n\nPlease let me know if this time still works on your end.",
+    "follow_up": "I wanted to follow up on {topic}. Please let me know your thoughts when you have a moment.",
+    "general": "{body}",
 }
 
 logger = get_logger(__name__)
