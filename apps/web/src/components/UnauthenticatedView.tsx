@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import {
+  CalendarCheck2,
   CheckCircle2,
   Lock,
   MailCheck,
@@ -41,9 +42,9 @@ export function UnauthenticatedView({ error }: { error?: string | null }) {
               </h1>
             </div>
           </div>
-          <p className="text-sm text-slate-300 mt-2 max-w-xl">
-            Triage your inbox, stage routine replies for sign-off, escalate
-            sensitive commitments, and review your executive daily brief—with
+          <p className="text-sm text-slate-300 mt-2 max-w-xl leading-relaxed">
+            Triage your inbox, stage templated Gmail replies, schedule clash-free
+            Google Calendar invites, and review your executive daily brief—with
             strict human-in-the-loop guardrails.
           </p>
         </div>
@@ -55,29 +56,47 @@ export function UnauthenticatedView({ error }: { error?: string | null }) {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-              <MailCheck className="h-5 w-5 text-navy-800 mb-2" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 hover:border-slate-300 transition-colors">
+              <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-navy-900/10 text-navy-800 mb-2.5">
+                <MailCheck className="h-4 w-4" />
+              </div>
               <h2 className="text-sm font-semibold text-slate-900">
                 Drafts Only, Never Auto-Sent
               </h2>
               <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                Routine replies stop at Gmail drafts until you explicitly click
-                Approve &amp; Send.
+                Templated Gmail drafts and replies are staged for review until
+                you explicitly click Approve &amp; Send.
               </p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-              <ShieldAlert className="h-5 w-5 text-crimson-600 mb-2" />
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 hover:border-slate-300 transition-colors">
+              <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600/10 text-emerald-700 mb-2.5">
+                <CalendarCheck2 className="h-4 w-4" />
+              </div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Clash-Free Calendar Staging
+              </h2>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                Checks your live schedule and free/busy availability first, then
+                stages invites &amp; Meet links for approval.
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 hover:border-slate-300 transition-colors">
+              <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-crimson-600/10 text-crimson-600 mb-2.5">
+                <ShieldAlert className="h-4 w-4" />
+              </div>
               <h2 className="text-sm font-semibold text-slate-900">
                 Sensitive Checkpoints
               </h2>
               <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                 Payments, travel bookings, legal, and credentials are escalated
-                to your inbox immediately.
+                to your Approval Inbox immediately.
               </p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-              <Lock className="h-5 w-5 text-navy-800 mb-2" />
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 hover:border-slate-300 transition-colors">
+              <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-navy-900/10 text-navy-800 mb-2.5">
+                <Lock className="h-4 w-4" />
+              </div>
               <h2 className="text-sm font-semibold text-slate-900">
                 Least-Privilege OAuth
               </h2>
@@ -89,14 +108,18 @@ export function UnauthenticatedView({ error }: { error?: string | null }) {
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <ShieldCheck className="h-4 w-4 text-emerald-600" />
                 <span>Principal Sign-In Required</span>
               </div>
-              <p className="text-xs text-slate-600">
-                Connect with Google OAuth (<code className="font-mono">gmail.readonly</code>,{" "}
-                <code className="font-mono">gmail.compose</code>) to open your Approval Inbox.
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Connect with Google OAuth (
+                <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">gmail.readonly</code>,{" "}
+                <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">gmail.compose</code>,{" "}
+                <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">calendar.readonly</code>,{" "}
+                <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">calendar.events</code>
+                ) to open DeskSide.
               </p>
             </div>
 
