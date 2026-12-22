@@ -6,6 +6,10 @@ DeskSide is a text-based Executive Assistant Agent for a founder or director. It
 
 **Stack:** Next.js + Tailwind CSS (`apps/web`), FastAPI (`apps/api`), shared core services (`apps/utils`), Supabase Postgres (`DATABASE_URL` with Row-Level Security), Gemini (`google-genai` SDK), and Google OAuth 2.0 (Gmail + Google Calendar).
 
+## WalkThrough Video on Youtube
+
+Link : https://www.youtube.com/watch?v=8Vr6QNmmrQU
+
 ---
 
 ## Architecture
