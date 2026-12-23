@@ -80,11 +80,19 @@ class ChatMessageRequest(BaseModel):
     """User message submitted to the conversational Executive Assistant."""
 
     message: str = Field(min_length=1, max_length=4000)
+    session_id: UUID | None = None
+
+
+class ChatSessionCreateRequest(BaseModel):
+    """Optional title when starting a new chat session."""
+
+    title: str | None = Field(default=None, max_length=80)
 
 
 class ChatHistoryResponse(BaseModel):
     """Persisted chat history plus current status of any linked approval cards."""
 
+    session_id: UUID | None = None
     messages: list[ChatMessage] = Field(default_factory=list)
     approvals: dict[int, ApprovalItemResponse] = Field(default_factory=dict)
 
@@ -92,6 +100,7 @@ class ChatHistoryResponse(BaseModel):
 class ChatTurnApiResponse(BaseModel):
     """API response after submitting a user query, with enriched staged_event if staged."""
 
+    session_id: UUID | None = None
     user_message: ChatMessage
     assistant_message: ChatMessage
     approval_item: ApprovalItemResponse | None = None

@@ -1465,6 +1465,7 @@ def handle_chat_turn(
     principal_id: UUID,
     user_message: str,
     *,
+    session_id: UUID | None = None,
     gmail_client: GmailClientProtocol | None = None,
     calendar_client: CalendarClientProtocol | None = None,
     gemini_client: Any | None = None,
@@ -1490,14 +1491,35 @@ def handle_chat_turn(
 
     principal = store.get_principal(principal_id)
     rules = store.get_or_create_rules(principal_id)
-    history = store.list_chat_messages(principal_id, limit=20)
+
+    active_session_id: UUID
+    if session_id is not None:
+        existing_session = store.get_chat_session(principal_id, session_id)
+        if existing_session is None:
+            raise ValueError("Chat session not found")
+        active_session_id = existing_session.id
+    else:
+        existing_sessions = store.list_chat_sessions(principal_id, limit=1)
+        if existing_sessions:
+            active_session_id = existing_sessions[0].id
+        else:
+            created = store.create_chat_session(principal_id, title=cleaned_input[:48])
+            active_session_id = created.id
+
+    history = store.list_chat_messages(
+        principal_id, limit=20, session_id=active_session_id
+    )
     recent_refs = _collect_recent_email_refs(history)
 
     user_msg = store.create_chat_message(
         principal_id=principal_id,
+        session_id=active_session_id,
         role="user",
         content=cleaned_input,
         correlation_id=cid,
+    )
+    store.touch_chat_session(
+        principal_id, active_session_id, title=cleaned_input[:48]
     )
 
     resolved_gmail: GmailClientProtocol | None = gmail_client
@@ -1508,11 +1530,16 @@ def handle_chat_turn(
             if calendar_client is None:
                 assistant_msg = store.create_chat_message(
                     principal_id=principal_id,
+                    session_id=active_session_id,
                     role="assistant",
                     content=f"Google is not connected yet ({exc}). Please connect Google in Rules & Settings first.",
                     correlation_id=cid,
                 )
-                return ChatTurnResponse(user_message=user_msg, assistant_message=assistant_msg)
+                return ChatTurnResponse(
+                    session_id=active_session_id,
+                    user_message=user_msg,
+                    assistant_message=assistant_msg,
+                )
 
     ai_client = gemini_client
     if ai_client is None:
@@ -1630,6 +1657,7 @@ def handle_chat_turn(
     persisted_refs = toolbox.last_listed_refs or []
     assistant_msg = store.create_chat_message(
         principal_id=principal_id,
+        session_id=active_session_id,
         role="assistant",
         content=reply_text,
         tool_calls=toolbox.executed_tools,
@@ -1637,7 +1665,9 @@ def handle_chat_turn(
         approval_id=toolbox.staged_approval.id if toolbox.staged_approval else None,
         correlation_id=cid,
     )
+    store.touch_chat_session(principal_id, active_session_id)
     return ChatTurnResponse(
+        session_id=active_session_id,
         user_message=user_msg,
         assistant_message=assistant_msg,
         approval_item=toolbox.staged_approval,

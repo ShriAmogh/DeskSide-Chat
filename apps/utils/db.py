@@ -27,6 +27,7 @@ from apps.utils.schemas import (
     AuditSensitivityLevel,
     ChatEmailRef,
     ChatMessage,
+    ChatSession,
     Classification,
     MeetingPrepNote,
     OAuthConnectionRecord,
@@ -226,7 +227,19 @@ class EAStore(Protocol):
         self, principal_id: UUID, limit: int = 50, offset: int = 0
     ) -> list[AuditLogEntry]: ...
 
-    # Chat Messages
+    # Chat Sessions & Messages
+    def create_chat_session(
+        self, principal_id: UUID, title: str = "New Chat"
+    ) -> ChatSession: ...
+    def list_chat_sessions(
+        self, principal_id: UUID, limit: int = 30
+    ) -> list[ChatSession]: ...
+    def get_chat_session(
+        self, principal_id: UUID, session_id: UUID
+    ) -> ChatSession | None: ...
+    def touch_chat_session(
+        self, principal_id: UUID, session_id: UUID, title: str | None = None
+    ) -> ChatSession | None: ...
     def create_chat_message(
         self,
         principal_id: UUID,
@@ -234,14 +247,17 @@ class EAStore(Protocol):
         content: str,
         correlation_id: UUID,
         *,
+        session_id: UUID | None = None,
         tool_calls: list[dict[str, Any]] | None = None,
         email_refs: list[ChatEmailRef] | None = None,
         approval_id: int | None = None,
     ) -> ChatMessage: ...
     def list_chat_messages(
-        self, principal_id: UUID, limit: int = 50
+        self, principal_id: UUID, limit: int = 50, session_id: UUID | None = None
     ) -> list[ChatMessage]: ...
-    def clear_chat_messages(self, principal_id: UUID) -> int: ...
+    def clear_chat_messages(
+        self, principal_id: UUID, session_id: UUID | None = None
+    ) -> int: ...
 
     # Staged Calendar Events (Phase 2)
     def create_staged_calendar_event(
@@ -994,6 +1010,79 @@ class PostgresStore:
     # ------------------------------------------------------------------
     # Chat Messages
     # ------------------------------------------------------------------
+    def create_chat_session(
+        self, principal_id: UUID, title: str = "New Chat"
+    ) -> ChatSession:
+        cleaned_title = (title or "New Chat").strip()[:80] or "New Chat"
+        with self.transaction(principal_id) as conn:
+            row = conn.execute(
+                """
+                INSERT INTO public.chat_sessions (principal_id, title)
+                VALUES (%s, %s)
+                RETURNING id, principal_id, title, created_at, updated_at
+                """,
+                (principal_id, cleaned_title),
+            ).fetchone()
+        return ChatSession.model_validate(row)
+
+    def list_chat_sessions(
+        self, principal_id: UUID, limit: int = 30
+    ) -> list[ChatSession]:
+        with self.transaction(principal_id) as conn:
+            rows = conn.execute(
+                """
+                SELECT id, principal_id, title, created_at, updated_at
+                FROM public.chat_sessions
+                WHERE principal_id = %s
+                ORDER BY updated_at DESC, created_at DESC
+                LIMIT %s
+                """,
+                (principal_id, limit),
+            ).fetchall()
+        return [ChatSession.model_validate(r) for r in rows]
+
+    def get_chat_session(
+        self, principal_id: UUID, session_id: UUID
+    ) -> ChatSession | None:
+        with self.transaction(principal_id) as conn:
+            row = conn.execute(
+                """
+                SELECT id, principal_id, title, created_at, updated_at
+                FROM public.chat_sessions
+                WHERE principal_id = %s AND id = %s
+                """,
+                (principal_id, session_id),
+            ).fetchone()
+        return ChatSession.model_validate(row) if row else None
+
+    def touch_chat_session(
+        self, principal_id: UUID, session_id: UUID, title: str | None = None
+    ) -> ChatSession | None:
+        cleaned_title = title.strip()[:80] if title and title.strip() else None
+        with self.transaction(principal_id) as conn:
+            if cleaned_title:
+                row = conn.execute(
+                    """
+                    UPDATE public.chat_sessions
+                    SET updated_at = now(),
+                        title = CASE WHEN title = 'New Chat' THEN %s ELSE title END
+                    WHERE principal_id = %s AND id = %s
+                    RETURNING id, principal_id, title, created_at, updated_at
+                    """,
+                    (cleaned_title, principal_id, session_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    UPDATE public.chat_sessions
+                    SET updated_at = now()
+                    WHERE principal_id = %s AND id = %s
+                    RETURNING id, principal_id, title, created_at, updated_at
+                    """,
+                    (principal_id, session_id),
+                ).fetchone()
+        return ChatSession.model_validate(row) if row else None
+
     def create_chat_message(
         self,
         principal_id: UUID,
@@ -1001,6 +1090,7 @@ class PostgresStore:
         content: str,
         correlation_id: UUID,
         *,
+        session_id: UUID | None = None,
         tool_calls: list[dict[str, Any]] | None = None,
         email_refs: list[ChatEmailRef] | None = None,
         approval_id: int | None = None,
@@ -1014,15 +1104,16 @@ class PostgresStore:
             row = conn.execute(
                 """
                 INSERT INTO public.chat_messages (
-                    principal_id, role, content, tool_calls, email_refs,
+                    principal_id, session_id, role, content, tool_calls, email_refs,
                     approval_id, correlation_id
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                RETURNING id, principal_id, role, content, tool_calls, email_refs,
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id, principal_id, session_id, role, content, tool_calls, email_refs,
                           approval_id, correlation_id, created_at
                 """,
                 (
                     principal_id,
+                    session_id,
                     role,
                     content,
                     Jsonb(tools_payload),
@@ -1034,33 +1125,59 @@ class PostgresStore:
         return ChatMessage.model_validate(row)
 
     def list_chat_messages(
-        self, principal_id: UUID, limit: int = 50
+        self, principal_id: UUID, limit: int = 50, session_id: UUID | None = None
     ) -> list[ChatMessage]:
         with self.transaction(principal_id) as conn:
-            rows = conn.execute(
-                """
-                SELECT id, principal_id, role, content, tool_calls, email_refs,
-                       approval_id, correlation_id, created_at
-                FROM (
-                    SELECT id, principal_id, role, content, tool_calls, email_refs,
+            if session_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT id, principal_id, session_id, role, content, tool_calls, email_refs,
                            approval_id, correlation_id, created_at
-                    FROM public.chat_messages
-                    WHERE principal_id = %s
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT %s
-                ) sub
-                ORDER BY created_at ASC, id ASC
-                """,
-                (principal_id, limit),
-            ).fetchall()
+                    FROM (
+                        SELECT id, principal_id, session_id, role, content, tool_calls, email_refs,
+                               approval_id, correlation_id, created_at
+                        FROM public.chat_messages
+                        WHERE principal_id = %s AND session_id = %s
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT %s
+                    ) sub
+                    ORDER BY created_at ASC, id ASC
+                    """,
+                    (principal_id, session_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT id, principal_id, session_id, role, content, tool_calls, email_refs,
+                           approval_id, correlation_id, created_at
+                    FROM (
+                        SELECT id, principal_id, session_id, role, content, tool_calls, email_refs,
+                               approval_id, correlation_id, created_at
+                        FROM public.chat_messages
+                        WHERE principal_id = %s
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT %s
+                    ) sub
+                    ORDER BY created_at ASC, id ASC
+                    """,
+                    (principal_id, limit),
+                ).fetchall()
         return [ChatMessage.model_validate(r) for r in rows]
 
-    def clear_chat_messages(self, principal_id: UUID) -> int:
+    def clear_chat_messages(
+        self, principal_id: UUID, session_id: UUID | None = None
+    ) -> int:
         with self.transaction(principal_id) as conn:
-            cur = conn.execute(
-                "DELETE FROM public.chat_messages WHERE principal_id = %s",
-                (principal_id,),
-            )
+            if session_id is not None:
+                cur = conn.execute(
+                    "DELETE FROM public.chat_messages WHERE principal_id = %s AND session_id = %s",
+                    (principal_id, session_id),
+                )
+            else:
+                cur = conn.execute(
+                    "DELETE FROM public.chat_messages WHERE principal_id = %s",
+                    (principal_id,),
+                )
             return cur.rowcount
 
     # ------------------------------------------------------------------
@@ -1285,6 +1402,7 @@ class InMemoryStore:
         self._triaged_emails: dict[int, TriagedEmail] = {}
         self._approval_items: dict[int, ApprovalItem] = {}
         self._audit_logs: list[AuditLogEntry] = []
+        self._chat_sessions: list[ChatSession] = []
         self._chat_messages: list[ChatMessage] = []
         self._staged_calendar_events: dict[int, StagedCalendarEvent] = {}
         self._prep_notes: dict[int, MeetingPrepNote] = {}
@@ -1715,6 +1833,54 @@ class InMemoryStore:
             items.sort(key=lambda a: (a.created_at, a.id), reverse=True)
             return items[offset : offset + limit]
 
+    def create_chat_session(
+        self, principal_id: UUID, title: str = "New Chat"
+    ) -> ChatSession:
+        with self._lock:
+            now = _utcnow()
+            session = ChatSession(
+                id=uuid.uuid4(),
+                principal_id=principal_id,
+                title=(title or "New Chat").strip()[:80] or "New Chat",
+                created_at=now,
+                updated_at=now,
+            )
+            self._chat_sessions.append(session)
+            return session
+
+    def list_chat_sessions(
+        self, principal_id: UUID, limit: int = 30
+    ) -> list[ChatSession]:
+        with self._lock:
+            items = [s for s in self._chat_sessions if s.principal_id == principal_id]
+            items.sort(key=lambda s: (s.updated_at, s.created_at), reverse=True)
+            return items[:limit]
+
+    def get_chat_session(
+        self, principal_id: UUID, session_id: UUID
+    ) -> ChatSession | None:
+        with self._lock:
+            for s in self._chat_sessions:
+                if s.principal_id == principal_id and s.id == session_id:
+                    return s
+            return None
+
+    def touch_chat_session(
+        self, principal_id: UUID, session_id: UUID, title: str | None = None
+    ) -> ChatSession | None:
+        with self._lock:
+            for idx, s in enumerate(self._chat_sessions):
+                if s.principal_id == principal_id and s.id == session_id:
+                    new_title = s.title
+                    if title and title.strip() and s.title == "New Chat":
+                        new_title = title.strip()[:80]
+                    updated = s.model_copy(
+                        update={"updated_at": _utcnow(), "title": new_title}
+                    )
+                    self._chat_sessions[idx] = updated
+                    return updated
+            return None
+
     def create_chat_message(
         self,
         principal_id: UUID,
@@ -1722,6 +1888,7 @@ class InMemoryStore:
         content: str,
         correlation_id: UUID,
         *,
+        session_id: UUID | None = None,
         tool_calls: list[dict[str, Any]] | None = None,
         email_refs: list[ChatEmailRef] | None = None,
         approval_id: int | None = None,
@@ -1731,6 +1898,7 @@ class InMemoryStore:
             msg = ChatMessage(
                 id=self._seq_chat,
                 principal_id=principal_id,
+                session_id=session_id,
                 role=role,
                 content=content,
                 tool_calls=list(tool_calls or []),
@@ -1746,18 +1914,30 @@ class InMemoryStore:
             return msg
 
     def list_chat_messages(
-        self, principal_id: UUID, limit: int = 50
+        self, principal_id: UUID, limit: int = 50, session_id: UUID | None = None
     ) -> list[ChatMessage]:
         with self._lock:
-            items = [m for m in self._chat_messages if m.principal_id == principal_id]
+            items = [
+                m
+                for m in self._chat_messages
+                if m.principal_id == principal_id
+                and (session_id is None or m.session_id == session_id)
+            ]
             items.sort(key=lambda m: (m.created_at, m.id))
             return items[-limit:] if limit > 0 else []
 
-    def clear_chat_messages(self, principal_id: UUID) -> int:
+    def clear_chat_messages(
+        self, principal_id: UUID, session_id: UUID | None = None
+    ) -> int:
         with self._lock:
             before = len(self._chat_messages)
             self._chat_messages = [
-                m for m in self._chat_messages if m.principal_id != principal_id
+                m
+                for m in self._chat_messages
+                if not (
+                    m.principal_id == principal_id
+                    and (session_id is None or m.session_id == session_id)
+                )
             ]
             return before - len(self._chat_messages)
 

@@ -207,11 +207,22 @@ class ChatEmailRef(BaseModel):
     received_at: datetime | None = None
 
 
+class ChatSession(BaseModel):
+    """Persisted chat session in public.chat_sessions."""
+
+    id: UUID
+    principal_id: UUID
+    title: str = "New Chat"
+    created_at: datetime
+    updated_at: datetime
+
+
 class ChatMessage(BaseModel):
     """Persisted conversational message in public.chat_messages."""
 
     id: int
     principal_id: UUID
+    session_id: UUID | None = None
     role: Literal["user", "assistant"]
     content: str
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
@@ -224,6 +235,7 @@ class ChatMessage(BaseModel):
 class ChatTurnResponse(BaseModel):
     """API response after submitting a user query to the chat assistant."""
 
+    session_id: UUID | None = None
     user_message: ChatMessage
     assistant_message: ChatMessage
     approval_item: ApprovalItem | None = None

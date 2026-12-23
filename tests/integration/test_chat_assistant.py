@@ -416,3 +416,60 @@ def test_chat_stream_emits_dynamic_tool_steps_and_done_event(
         if e["type"] == "tool_start"
     )
     assert "Schedule for Q4 Board Review" in events[-1]["data"]["assistant_message"]["content"]
+
+
+def test_multi_session_chat_persists_and_isolates_history(
+    client_a,
+    client_b,
+    app,
+) -> None:
+    app.state.gemini_client = _ToolScriptingGeminiClient(
+        lambda contents, _cfg: _FakeResponse(
+            text=f"Echo: {contents[-1].parts[0].text}"
+        )
+    )
+
+    # Create Session 1 and send a message
+    s1_resp = client_a.post("/api/v1/chat/sessions", json={})
+    assert s1_resp.status_code == 201
+    s1_id = s1_resp.json()["id"]
+
+    t1 = client_a.post(
+        "/api/v1/chat/message",
+        json={"message": "First session hello", "session_id": s1_id},
+    )
+    assert t1.status_code == 200
+    assert t1.json()["session_id"] == s1_id
+
+    # Create Session 2 (Next Chat) and send a different message
+    s2_resp = client_a.post("/api/v1/chat/sessions", json={})
+    assert s2_resp.status_code == 201
+    s2_id = s2_resp.json()["id"]
+    assert s2_id != s1_id
+
+    t2 = client_a.post(
+        "/api/v1/chat/message",
+        json={"message": "Second session hello", "session_id": s2_id},
+    )
+    assert t2.status_code == 200
+    assert t2.json()["session_id"] == s2_id
+
+    # Both sessions are listed for principal A with auto-updated titles
+    sessions_resp = client_a.get("/api/v1/chat/sessions")
+    assert sessions_resp.status_code == 200
+    sessions = sessions_resp.json()
+    titles = {s["id"]: s["title"] for s in sessions}
+    assert titles[s1_id] == "First session hello"
+    assert titles[s2_id] == "Second session hello"
+
+    # Fetching messages for Session 1 only returns Session 1 messages
+    h1 = client_a.get(f"/api/v1/chat/messages?session_id={s1_id}")
+    assert h1.status_code == 200
+    assert [m["content"] for m in h1.json()["messages"] if m["role"] == "user"] == [
+        "First session hello"
+    ]
+
+    # Principal B cannot see Principal A's sessions
+    b_sessions = client_b.get("/api/v1/chat/sessions")
+    assert b_sessions.status_code == 200
+    assert b_sessions.json() == []

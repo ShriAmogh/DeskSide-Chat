@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any, AsyncIterator
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -23,6 +24,7 @@ from apps.api.schemas import (
     ChatClearResponse,
     ChatHistoryResponse,
     ChatMessageRequest,
+    ChatSessionCreateRequest,
     ChatTurnApiResponse,
 )
 from apps.utils.assistant_chat import handle_chat_turn
@@ -32,20 +34,51 @@ from apps.utils.db import EAStore
 from apps.utils.gmail_client import GmailClientProtocol
 from apps.utils.logging import get_logger
 from apps.utils.redaction import redact_sensitive_text
-from apps.utils.schemas import Principal
+from apps.utils.schemas import ChatSession, Principal
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
 
+@router.get("/sessions", response_model=list[ChatSession])
+def list_chat_sessions(
+    limit: int = Query(default=30, ge=1, le=100),
+    current_principal: Principal = Depends(get_current_principal),
+    store: EAStore = Depends(get_store),
+) -> list[ChatSession]:
+    """List saved chat sessions for the authenticated principal."""
+    return store.list_chat_sessions(principal_id=current_principal.id, limit=limit)
+
+
+@router.post("/sessions", response_model=ChatSession, status_code=status.HTTP_201_CREATED)
+def create_chat_session(
+    payload: ChatSessionCreateRequest | None = None,
+    current_principal: Principal = Depends(get_current_principal),
+    store: EAStore = Depends(get_store),
+) -> ChatSession:
+    """Create a new chat session (Next Chat) for the authenticated principal."""
+    title = payload.title if payload and payload.title else "New Chat"
+    return store.create_chat_session(principal_id=current_principal.id, title=title)
+
+
 @router.get("/messages", response_model=ChatHistoryResponse)
 def list_chat_history(
     limit: int = Query(default=50, ge=1, le=200),
+    session_id: UUID | None = Query(default=None),
     current_principal: Principal = Depends(get_current_principal),
     store: EAStore = Depends(get_store),
 ) -> ChatHistoryResponse:
-    """Return persisted chat history and linked approval items for the current principal."""
-    messages = store.list_chat_messages(principal_id=current_principal.id, limit=limit)
+    """Return persisted chat history and linked approval items for the active or requested session."""
+    resolved_session_id = session_id
+    if resolved_session_id is None:
+        sessions = store.list_chat_sessions(principal_id=current_principal.id, limit=1)
+        if sessions:
+            resolved_session_id = sessions[0].id
+    messages = store.list_chat_messages(
+        principal_id=current_principal.id,
+        limit=limit,
+        session_id=resolved_session_id,
+    )
     approvals: dict[int, ApprovalItemResponse] = {}
     for msg in messages:
         if msg.approval_id is not None and msg.approval_id not in approvals:
@@ -54,7 +87,11 @@ def list_chat_history(
                 approvals[msg.approval_id] = enrich_approval_item(
                     store, current_principal.id, item
                 )
-    return ChatHistoryResponse(messages=messages, approvals=approvals)
+    return ChatHistoryResponse(
+        session_id=resolved_session_id,
+        messages=messages,
+        approvals=approvals,
+    )
 
 
 @router.post("/message", response_model=ChatTurnApiResponse)
@@ -81,6 +118,7 @@ def send_chat_message(
             store=store,
             principal_id=current_principal.id,
             user_message=text,
+            session_id=payload.session_id,
             gmail_client=gmail_client,
             calendar_client=calendar_client,
             gemini_client=gemini_client,
@@ -92,6 +130,7 @@ def send_chat_message(
             else None
         )
         return ChatTurnApiResponse(
+            session_id=turn.session_id,
             user_message=turn.user_message,
             assistant_message=turn.assistant_message,
             approval_item=enriched_approval,
@@ -145,6 +184,7 @@ async def stream_chat_message(
                 store=store,
                 principal_id=current_principal.id,
                 user_message=text,
+                session_id=payload.session_id,
                 gmail_client=gmail_client,
                 calendar_client=calendar_client,
                 gemini_client=gemini_client,
@@ -157,6 +197,7 @@ async def stream_chat_message(
                 else None
             )
             api_resp = ChatTurnApiResponse(
+                session_id=turn.session_id,
                 user_message=turn.user_message,
                 assistant_message=turn.assistant_message,
                 approval_item=enriched_approval,
@@ -200,9 +241,10 @@ async def stream_chat_message(
 
 @router.delete("/messages", response_model=ChatClearResponse)
 def clear_chat_history(
+    session_id: UUID | None = Query(default=None),
     current_principal: Principal = Depends(get_current_principal),
     store: EAStore = Depends(get_store),
 ) -> ChatClearResponse:
-    """Clear chat history for the authenticated principal."""
-    deleted = store.clear_chat_messages(current_principal.id)
+    """Clear chat history for the authenticated principal (or a specific session)."""
+    deleted = store.clear_chat_messages(current_principal.id, session_id=session_id)
     return ChatClearResponse(deleted=deleted)
