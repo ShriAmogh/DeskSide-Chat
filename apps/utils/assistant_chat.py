@@ -1348,27 +1348,56 @@ def _build_system_instruction(rules: AssistantRules, principal: Principal | None
         "(Summary, Date/Time + Timezone, Attendees, Location, Google Meet toggle) and ask the user to click "
         "**Approve** in the Approval Inbox or approval card to create it on Google Calendar. Never claim an event "
         "is already booked before user approval.\n"
-        "10. You can NEVER send emails or commit Google Calendar events autonomously; all external actions require explicit UI approval."
+        "10. You can NEVER send emails or commit Google Calendar events autonomously; all external actions require explicit UI approval.\n"
+        "11. Always treat `[Live Approval #... Current Status: ...]` annotations and live `list_calendar_events` results as authoritative over older chat message text. Never describe an `executed` or `approved` item (or a live Google Calendar event) as 'Pending Approval'."
     )
 
 
 def _format_history_contents(
-    history: list[ChatMessage], user_text: str
+    history: list[ChatMessage],
+    user_text: str,
+    *,
+    store: EAStore | None = None,
+    principal_id: UUID | None = None,
 ) -> list[types.Content]:
     contents: list[types.Content] = []
+    approval_cache: dict[int, ApprovalItem | None] = {}
     for msg in history[-10:]:
         role = "user" if msg.role == "user" else "model"
-        extra_refs = ""
+        extra_parts: list[str] = []
         if msg.role == "assistant" and msg.email_refs:
             ref_lines = ", ".join(
                 f"#{r.index}: {r.subject} (id={r.gmail_message_id})"
                 for r in msg.email_refs
             )
-            extra_refs = f"\n[Referenced emails: {ref_lines}]"
+            extra_parts.append(f"[Referenced emails: {ref_lines}]")
+        if (
+            msg.role == "assistant"
+            and msg.approval_id is not None
+            and store is not None
+            and principal_id is not None
+        ):
+            if msg.approval_id not in approval_cache:
+                approval_cache[msg.approval_id] = store.get_approval_item(
+                    principal_id, msg.approval_id
+                )
+            item = approval_cache[msg.approval_id]
+            if item is not None:
+                outcome_hint = ""
+                if item.status == "executed":
+                    outcome_hint = (
+                        " (Approved & Created in Google Calendar)"
+                        if item.action_type == "calendar_create_event"
+                        else " (Approved & Executed)"
+                    )
+                extra_parts.append(
+                    f"[Live Approval #{item.id} ({item.action_type}) Current Status: {item.status}{outcome_hint}; Subject: {item.subject}]"
+                )
+        extra_suffix = ("\n" + "\n".join(extra_parts)) if extra_parts else ""
         contents.append(
             types.Content(
                 role=role,
-                parts=[types.Part.from_text(text=f"{msg.content}{extra_refs}")],
+                parts=[types.Part.from_text(text=f"{msg.content}{extra_suffix}")],
             )
         )
     contents.append(
@@ -1513,7 +1542,12 @@ def handle_chat_turn(
         tools=_tool_declarations(),
         temperature=0.2,
     )
-    contents = _format_history_contents(history, cleaned_input)
+    contents = _format_history_contents(
+        history,
+        cleaned_input,
+        store=store,
+        principal_id=principal_id,
+    )
 
     reply_text = ""
     for _ in range(_MAX_TOOL_TURNS):

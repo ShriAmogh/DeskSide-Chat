@@ -7,9 +7,9 @@ from uuid import uuid4
 
 from apps.utils.agents.calendar_clarifier import evaluate_calendar_request
 from apps.utils.agents.email_drafter import draft_and_polish_email
-from apps.utils.assistant_chat import render_templated_reply
-from apps.utils.db import DEFAULT_REPLY_TEMPLATES
-from apps.utils.schemas import AssistantRules, Principal
+from apps.utils.assistant_chat import _format_history_contents, render_templated_reply
+from apps.utils.db import DEFAULT_REPLY_TEMPLATES, InMemoryStore
+from apps.utils.schemas import AssistantRules, ChatMessage, Principal
 
 
 def test_calendar_clarifier_asks_for_missing_title_and_duration() -> None:
@@ -118,3 +118,42 @@ def test_email_drafter_applies_meeting_confirmation_template() -> None:
     )
     assert rendered.startswith("Hi Theunstoppable,")
     assert "Best regards,\nAmogh Arora" in rendered
+
+
+def test_format_history_contents_includes_live_approval_status() -> None:
+    store = InMemoryStore()
+    principal = store.upsert_principal(email="founder@example.com", display_name="Founder")
+    approval = store.create_approval_item(
+        principal_id=principal.id,
+        triaged_email_id=None,
+        action_type="calendar_create_event",
+        sensitivity_level="ROUTINE",
+        status="pending_approval",
+        subject="Backend Dev meeting",
+        draft_body="Start: 6:00 PM",
+        correlation_id=uuid4(),
+    )
+    store.update_approval_item(principal.id, approval.id, status="executed")
+
+    history = [
+        ChatMessage(
+            id=1,
+            principal_id=principal.id,
+            role="assistant",
+            content="Status: Pending Approval. Please click Approve.",
+            approval_id=approval.id,
+            correlation_id=uuid4(),
+            created_at=datetime.now(timezone.utc),
+        )
+    ]
+
+    contents = _format_history_contents(
+        history,
+        "What's on my calendar today?",
+        store=store,
+        principal_id=principal.id,
+    )
+    rendered_history = contents[0].parts[0].text
+    assert f"Live Approval #{approval.id}" in rendered_history
+    assert "Current Status: executed" in rendered_history
+    assert "Approved & Created in Google Calendar" in rendered_history
