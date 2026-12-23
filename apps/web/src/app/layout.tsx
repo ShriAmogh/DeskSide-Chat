@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
+import { ChatSessionProvider } from "@/lib/chat-session-context";
 import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
@@ -18,7 +19,9 @@ export default function RootLayout({
     <html lang="en">
       <body className="font-sans antialiased">
         <AuthProvider>
-          <AppShell>{children}</AppShell>
+          <ChatSessionProvider>
+            <AppShell>{children}</AppShell>
+          </ChatSessionProvider>
         </AuthProvider>
       </body>
     </html>

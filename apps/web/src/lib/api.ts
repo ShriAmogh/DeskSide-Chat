@@ -9,6 +9,7 @@ import type {
   CalendarStageOutcome,
   CalendarStageRequest,
   ChatHistoryResponse,
+  ChatSession,
   ChatStreamEvent,
   ChatTurnResponse,
   DailyBrief,
@@ -199,25 +200,38 @@ export const api = {
     return unwrapList(res);
   },
 
-  getChatHistory: (limit = 50) =>
-    request<ChatHistoryResponse>(`/api/v1/chat/messages?limit=${limit}`),
+  listChatSessions: (limit = 30) =>
+    request<ChatSession[]>(`/api/v1/chat/sessions?limit=${limit}`),
 
-  sendChatMessage: (message: string) =>
+  createChatSession: (title?: string) =>
+    request<ChatSession>("/api/v1/chat/sessions", {
+      method: "POST",
+      body: JSON.stringify(title ? { title } : {}),
+    }),
+
+  getChatHistory: (limit = 50, sessionId?: string | null) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (sessionId) qs.set("session_id", sessionId);
+    return request<ChatHistoryResponse>(`/api/v1/chat/messages?${qs.toString()}`);
+  },
+
+  sendChatMessage: (message: string, sessionId?: string | null) =>
     request<ChatTurnResponse>("/api/v1/chat/message", {
       method: "POST",
-      body: JSON.stringify({ message }),
+      body: JSON.stringify(sessionId ? { message, session_id: sessionId } : { message }),
     }),
 
   streamChatMessage: async (
     message: string,
-    onEvent: (event: ChatStreamEvent) => void
+    onEvent: (event: ChatStreamEvent) => void,
+    sessionId?: string | null
   ): Promise<ChatTurnResponse> => {
     const response = await fetch(`${API_URL}/api/v1/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
       cache: "no-store",
-      body: JSON.stringify({ message }),
+      body: JSON.stringify(sessionId ? { message, session_id: sessionId } : { message }),
     });
 
     if (!response.ok) {
@@ -232,7 +246,7 @@ export const api = {
     }
 
     if (!response.body) {
-      return api.sendChatMessage(message);
+      return api.sendChatMessage(message, sessionId);
     }
 
     const reader = response.body.getReader();

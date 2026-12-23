@@ -221,12 +221,22 @@ export interface ChatMessage {
   created_at: string;
 }
 
+export interface ChatSession {
+  id: string;
+  principal_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ChatHistoryResponse {
+  session_id?: string | null;
   messages: ChatMessage[];
   approvals: Record<string, ApprovalItem>;
 }
 
 export interface ChatTurnResponse {
+  session_id?: string | null;
   user_message: ChatMessage;
   assistant_message: ChatMessage;
   approval_item: ApprovalItem | null;

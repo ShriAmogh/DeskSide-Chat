@@ -8,17 +8,18 @@ import {
   Check,
   CheckCircle2,
   Mail,
+  MessageSquarePlus,
   Send,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  Trash2,
   User,
   Wrench,
   XCircle,
 } from "lucide-react";
 import { ApiError, api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useChatSession } from "@/lib/chat-session-context";
 import { formatDateTime } from "@/lib/format";
 import { CalendarEventApprovalCard } from "@/components/CalendarEventApprovalCard";
 import { FormattedMessage } from "@/components/FormattedMessage";
@@ -44,6 +45,12 @@ const QUICK_PROMPTS = [
 
 export default function AssistantChatPage() {
   const { user, health } = useAuth();
+  const {
+    activeSessionId,
+    setActiveSessionId,
+    startNewChat,
+    refreshSessions,
+  } = useChatSession();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [approvals, setApprovals] = useState<Record<number, ApprovalItem>>({});
   const [edits, setEdits] = useState<Record<number, DraftEditState>>({});
@@ -90,9 +97,12 @@ export default function AssistantChatPage() {
   const loadHistory = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await api.getChatHistory(50);
+      const data = await api.getChatHistory(50, activeSessionId);
       setMessages(data.messages);
       syncApprovalsIntoState(data.approvals);
+      if (!activeSessionId && data.session_id) {
+        setActiveSessionId(data.session_id);
+      }
     } catch (err) {
       setBanner({
         type: "error",
@@ -101,7 +111,7 @@ export default function AssistantChatPage() {
     } finally {
       setLoading(false);
     }
-  }, [syncApprovalsIntoState]);
+  }, [activeSessionId, setActiveSessionId, syncApprovalsIntoState]);
 
   useEffect(() => {
     if (user) {
@@ -122,41 +132,49 @@ export default function AssistantChatPage() {
     setBanner(null);
     setInput("");
     try {
-      const res = await api.streamChatMessage(trimmed, (evt) => {
-        if (evt.type === "status" && evt.label) {
-          setStreamSteps((prev) => {
-            const marked = prev.map((s) => ({ ...s, done: true }));
-            return [
-              ...marked.filter((s) => s.id !== `status-${evt.step}`),
-              { id: `status-${evt.step ?? Date.now()}`, label: evt.label!, done: false },
-            ];
-          });
-        } else if (evt.type === "tool_start" && evt.label) {
-          setStreamSteps((prev) => [
-            ...prev.map((s) => ({ ...s, done: true })),
-            {
-              id: `tool-${evt.tool}-${prev.length}`,
-              label: evt.label!,
-              done: false,
-            },
-          ]);
-        } else if (evt.type === "tool_done" && evt.label) {
-          setStreamSteps((prev) => {
-            if (prev.length === 0) return prev;
-            const next = [...prev];
-            next[next.length - 1] = {
-              ...next[next.length - 1],
-              label: evt.label!,
-              done: true,
-            };
-            return next;
-          });
-        }
-      });
+      const res = await api.streamChatMessage(
+        trimmed,
+        (evt) => {
+          if (evt.type === "status" && evt.label) {
+            setStreamSteps((prev) => {
+              const marked = prev.map((s) => ({ ...s, done: true }));
+              return [
+                ...marked.filter((s) => s.id !== `status-${evt.step}`),
+                { id: `status-${evt.step ?? Date.now()}`, label: evt.label!, done: false },
+              ];
+            });
+          } else if (evt.type === "tool_start" && evt.label) {
+            setStreamSteps((prev) => [
+              ...prev.map((s) => ({ ...s, done: true })),
+              {
+                id: `tool-${evt.tool}-${prev.length}`,
+                label: evt.label!,
+                done: false,
+              },
+            ]);
+          } else if (evt.type === "tool_done" && evt.label) {
+            setStreamSteps((prev) => {
+              if (prev.length === 0) return prev;
+              const next = [...prev];
+              next[next.length - 1] = {
+                ...next[next.length - 1],
+                label: evt.label!,
+                done: true,
+              };
+              return next;
+            });
+          }
+        },
+        activeSessionId
+      );
+      if (res.session_id && res.session_id !== activeSessionId) {
+        setActiveSessionId(res.session_id);
+      }
       setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
       if (res.approval_item) {
         syncApprovalsIntoState({ [res.approval_item.id]: res.approval_item });
       }
+      void refreshSessions();
     } catch (err) {
       setInput(trimmed);
       setBanner({
@@ -169,15 +187,15 @@ export default function AssistantChatPage() {
     }
   }
 
-  async function handleClearChat() {
+  async function handleNextChat() {
     setBanner(null);
     try {
-      await api.clearChatHistory();
+      await startNewChat();
       setMessages([]);
     } catch (err) {
       setBanner({
         type: "error",
-        text: err instanceof ApiError ? err.detail : "Failed to clear chat.",
+        text: err instanceof ApiError ? err.detail : "Failed to start next chat.",
       });
     }
   }
@@ -295,7 +313,7 @@ export default function AssistantChatPage() {
             DeskSide Chat
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Ask in plain English to help you draft emails, events and much more. eview and edit before sending.
+            Ask in plain English to help you draft emails, events and much more. Review and edit before sending.
           </p>
         </div>
 
@@ -307,17 +325,15 @@ export default function AssistantChatPage() {
             <Mail className="h-3.5 w-3.5 text-navy-800" />
             <span>Open Approval Inbox</span>
           </Link>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={() => void handleClearChat()}
-              disabled={sending}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600 transition-colors disabled:opacity-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Clear</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void handleNextChat()}
+            disabled={sending}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors disabled:opacity-50"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5 text-navy-800" />
+            <span>Next Chat</span>
+          </button>
         </div>
       </div>
 

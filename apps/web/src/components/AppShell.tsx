@@ -2,21 +2,25 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Calendar,
+  ChevronDown,
+  ChevronRight,
   FileText,
   Inbox,
   LogIn,
   LogOut,
   Menu,
   MessageSquare,
+  Plus,
   ShieldCheck,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import { getGoogleSignInUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useChatSession } from "@/lib/chat-session-context";
 import { UnauthenticatedView } from "./UnauthenticatedView";
 
 const NAV_ITEMS = [
@@ -29,8 +33,28 @@ const NAV_ITEMS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { user, health, loading, error, signOut } = useAuth();
+  const { sessions, activeSessionId, setActiveSessionId, startNewChat } =
+    useChatSession();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+
+  const handleSelectSession = (sessionId: string) => {
+    setActiveSessionId(sessionId);
+    setMobileMenuOpen(false);
+    if (pathname !== "/") {
+      router.push("/");
+    }
+  };
+
+  const handleNewChat = async () => {
+    await startNewChat();
+    setMobileMenuOpen(false);
+    if (pathname !== "/") {
+      router.push("/");
+    }
+  };
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -50,13 +74,84 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        <nav className="flex-1 px-3 py-5 space-y-1">
+        <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const active =
               item.href === "/"
                 ? pathname === "/"
                 : pathname.startsWith(item.href);
             const Icon = item.icon;
+            if (item.href === "/") {
+              return (
+                <div key={item.href} className="space-y-1">
+                  <div
+                    className={`flex items-center justify-between rounded-lg text-sm font-medium transition-colors ${
+                      active
+                        ? "bg-navy-800 text-white border-l-2 border-crimson-600"
+                        : "text-slate-300 hover:bg-navy-900 hover:text-white"
+                    }`}
+                  >
+                    <Link
+                      href={item.href}
+                      className="flex-1 flex items-center gap-3 px-3.5 py-2.5"
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </Link>
+                    {user && (
+                      <button
+                        type="button"
+                        onClick={() => setSessionsOpen((v) => !v)}
+                        aria-label="Toggle past chat sessions"
+                        className="p-2 mr-1 rounded-md text-slate-400 hover:text-white hover:bg-navy-700/60 transition-colors"
+                      >
+                        {sessionsOpen ? (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                  {user && sessionsOpen && (
+                    <div className="pl-4 pr-1 py-1 space-y-0.5 max-h-56 overflow-y-auto">
+                      <button
+                        type="button"
+                        onClick={() => void handleNewChat()}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium text-emerald-300 hover:bg-navy-900 transition-colors"
+                      >
+                        <Plus className="h-3.5 w-3.5 shrink-0" />
+                        <span>Next Chat</span>
+                      </button>
+                      {sessions.length === 0 ? (
+                        <p className="px-2.5 py-1.5 text-[11px] text-slate-500">
+                          No saved sessions yet
+                        </p>
+                      ) : (
+                        sessions.map((s) => {
+                          const isCurrent = s.id === activeSessionId && pathname === "/";
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => handleSelectSession(s.id)}
+                              title={s.title}
+                              className={`w-full text-left truncate px-2.5 py-1.5 rounded-md text-xs transition-colors ${
+                                isCurrent
+                                  ? "bg-navy-800/80 text-white font-medium"
+                                  : "text-slate-400 hover:bg-navy-900 hover:text-slate-200"
+                              }`}
+                            >
+                              {s.title}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            }
             return (
               <Link
                 key={item.href}
